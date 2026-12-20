@@ -28,9 +28,17 @@ jobs:
             libncurses5-dev libncursesw5-dev cmake
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer cython==0.29.36
+      - name: Link Android SDK for Buildozer
+        run: |
+          mkdir -p "$HOME/.buildozer/android/platform"
+          ln -sfn "$ANDROID_HOME" "$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$ANDROID_HOME/tools/bin"
+          ln -sfn "$(command -v sdkmanager)" "$ANDROID_HOME/tools/bin/sdkmanager"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
+          test -d "$ANDROID_HOME/platforms/android-35"
       - name: Build APK
         working-directory: android
-        run: APP_ANDROID_SDK_PATH="$ANDROID_HOME" buildozer android debug
+        run: buildozer android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
