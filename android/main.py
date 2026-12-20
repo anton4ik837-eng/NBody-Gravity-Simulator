@@ -7,9 +7,12 @@ from kivy.graphics import Color, Ellipse, Line, Rectangle
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
+from kivy.uix.popup import Popup
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
-from nbody.core import Body, demo_system, MAX_BODIES
+from nbody.core import Body, demo_system, MAX_BODIES, blackbody_color
 
 LAUNCH_SCALE = 0.65
 
@@ -98,6 +101,68 @@ class SpaceView(Widget):
                 Line(points=[ex - 6, ey - 6, ex + 6, ey + 6], width=1.2)
                 Line(points=[ex - 6, ey + 6, ex + 6, ey - 6], width=1.2)
 
+
+    def body_at_screen(self, sx, sy):
+        for body in reversed(self.system.bodies):
+            bx, by = self.world_to_screen(body.x, body.y)
+            if math.hypot(sx-bx, sy-by) <= max(18, body.radius*self.zoom+8):
+                return body
+        return None
+
+    def open_body_editor(self, body):
+        panel = GridLayout(cols=2, spacing=6, padding=10, size_hint_y=None)
+        panel.bind(minimum_height=panel.setter("height"))
+        fields = {}
+        values = {
+            "Масса": ("mass", body.mass),
+            "Радиус": ("radius", body.radius),
+            "Скорость X": ("vx", body.vx),
+            "Скорость Y": ("vy", body.vy),
+            "Вращение": ("omega", body.omega),
+            "Прочность": ("material_strength", body.material_strength),
+        }
+        if body.kind == "star":
+            values["Температура, K"] = ("temperature_k", body.temperature_k)
+        for label, (key, value) in values.items():
+            panel.add_widget(Label(text=label, size_hint_y=None, height="40dp"))
+            field = TextInput(text=str(value), multiline=False, input_filter="float",
+                              size_hint_y=None, height="40dp")
+            fields[key] = field
+            panel.add_widget(field)
+        panel.add_widget(Label(text="Плотность (расчётная)", size_hint_y=None, height="40dp"))
+        density_label = Label(text=f"{body.density:.4g}", size_hint_y=None, height="40dp")
+        panel.add_widget(density_label)
+        actions = BoxLayout(size_hint_y=None, height="46dp", spacing=6)
+        save = Button(text="Применить")
+        cancel = Button(text="Отмена")
+        actions.add_widget(save)
+        actions.add_widget(cancel)
+        panel.add_widget(actions)
+        popup = Popup(title=f"Параметры: {body.name}", content=panel,
+                      size_hint=(0.92, 0.88), auto_dismiss=False)
+        def apply_changes(_button):
+            try:
+                new_values = {key: float(field.text) for key, field in fields.items()}
+                if new_values["mass"] <= 0 or new_values["radius"] < 1:
+                    raise ValueError("Масса > 0, радиус >= 1")
+                if new_values["material_strength"] < 0:
+                    raise ValueError("Прочность не может быть отрицательной")
+                if "temperature_k" in new_values and new_values["temperature_k"] <= 0:
+                    raise ValueError("Температура должна быть положительной")
+                for key, value in new_values.items():
+                    setattr(body, key, value)
+                body.density = body.mass / (math.pi * body.radius**2)
+                if body.kind == "star":
+                    body.color = blackbody_color(body.temperature_k)
+                body.trail = [(body.x, body.y)]
+                popup.dismiss()
+                self.redraw()
+            except ValueError as exc:
+                density_label.text = str(exc)
+        save.bind(on_release=apply_changes)
+        cancel.bind(on_release=lambda *_: popup.dismiss())
+        popup.open()
+
     def set_mode(self, mode):
         self.mode = mode
         self.gesture = None
@@ -110,6 +175,11 @@ class SpaceView(Widget):
     def on_touch_down(self, touch):
         if not self.collide_point(*touch.pos):
             return super().on_touch_down(touch)
+        if self.mode == "edit":
+            body = self.body_at_screen(*touch.pos)
+            if body is not None:
+                self.open_body_editor(body)
+            return True
         if self.mode == "camera":
             self.gesture = {"uid": touch.uid, "last": touch.pos}
         else:
@@ -172,7 +242,7 @@ class GravityApp(App):
 
         tools = BoxLayout(size_hint_y=None, height="46dp", spacing=3)
         for title, mode in [("Планета", "planet"), ("Звезда", "star"),
-                            ("Камера", "camera")]:
+                            ("Камера", "camera"), ("Параметры", "edit")]:
             button = Button(text=title)
             button.bind(on_release=lambda _btn, m=mode: self.view.set_mode(m))
             tools.add_widget(button)
