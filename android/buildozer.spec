@@ -5,7 +5,7 @@ package.domain = org.anton4ik837
 source.dir = .
 source.include_exts = py,png,jpg,json
 version = 0.1.0
-requirements = python3,kivy
+requirements = python3,kivy,charset-normalizer==3.3.2
 orientation = landscape
 fullscreen = 1
 android.permissions =
