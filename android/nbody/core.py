@@ -186,6 +186,8 @@ class NBodySystem:
 
     def _try_fragment_pair(self, a: Body, b: Body) -> bool:
         """Educational 2D disruption approximation; not a 3D SPH impact solver."""
+        if a.kind == "fragment" and b.kind == "fragment":
+            return False
         dx, dy = b.x - a.x, b.y - a.y
         distance = math.hypot(dx, dy)
         nx, ny = (1.0, 0.0) if distance == 0 else (dx / distance, dy / distance)
@@ -232,23 +234,21 @@ class NBodySystem:
             "mass":sum(x.mass for x in new_bodies)})
         return True
 
+
     def resolve_collisions(self):
-        """Resolve contact impulses or create fragments after energetic impacts."""
+        """Resolve only pairs present at the start of this contact pass."""
         if not self.collisions:
             return
-        i = 0
-        while i < len(self.bodies):
-            a = self.bodies[i]
-            j = i + 1
-            while j < len(self.bodies):
-                b = self.bodies[j]
+        initial_bodies = list(self.bodies)
+        for i, a in enumerate(initial_bodies):
+            if a not in self.bodies:
+                continue
+            for b in initial_bodies[i + 1:]:
+                if b not in self.bodies:
+                    continue
                 if math.hypot(b.x-a.x,b.y-a.y) < a.radius+b.radius:
-                    if self._try_fragment_pair(a,b):
-                        # Newly created fragments are checked on later substeps.
-                        break
-                    self._resolve_pair(a,b)
-                j += 1
-            i += 1
+                    if not self._try_fragment_pair(a,b):
+                        self._resolve_pair(a,b)
 
     def _step_once(self, dt: float, width: float, height: float):
         if not self.bodies:
