@@ -244,6 +244,8 @@ class NBodySystem:
             if a not in self.bodies:
                 continue
             for b in initial_bodies[i + 1:]:
+                if a not in self.bodies:
+                    break
                 if b not in self.bodies:
                     continue
                 if math.hypot(b.x-a.x,b.y-a.y) < a.radius+b.radius:
