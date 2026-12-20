@@ -10,6 +10,7 @@ orientation = landscape
 fullscreen = 1
 android.permissions =
 android.api = 35
+android.skip_update = True
 android.minapi = 23
 android.ndk = 27c
 android.archs = arm64-v8a
