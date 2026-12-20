@@ -5,7 +5,7 @@ package.domain = org.anton4ik837
 source.dir = .
 source.include_exts = py,png,jpg,json
 version = 0.1.0
-requirements = python3,kivy,charset-normalizer==3.3.2
+requirements = python3,kivy,charset-normalizer==2.1.1
 orientation = landscape
 fullscreen = 1
 android.permissions =
@@ -17,6 +17,7 @@ android.archs = arm64-v8a
 android.accept_sdk_license = True
 android.allow_backup = False
 p4a.bootstrap = sdl2
+p4a.branch = develop
 [buildozer]
 log_level = 2
 warn_on_root = 1
