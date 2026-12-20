@@ -90,6 +90,27 @@ class PhysicsTests(unittest.TestCase):
         self.assertEqual(loaded.boundary, "wrap")
         self.assertEqual(loaded.bodies[0].kind, "star")
 
+
+    def test_energetic_impact_fragments_and_conserves_mass_momentum(self):
+        a = Body(-4, 0, 10, 0, 10, 5)
+        b = Body(4, 0, -10, 0, 10, 5)
+        system = NBodySystem([a, b], g=1.0)
+        p0 = system.total_momentum()
+        mass0 = sum(x.mass for x in system.bodies)
+        system.resolve_collisions()
+        self.assertEqual(len(system.bodies), 4)
+        self.assertTrue(all(x.kind == "fragment" for x in system.bodies))
+        self.assertAlmostEqual(sum(x.mass for x in system.bodies), mass0, places=10)
+        p1 = system.total_momentum()
+        self.assertAlmostEqual(p0[0], p1[0], places=9)
+        self.assertAlmostEqual(p0[1], p1[1], places=9)
+
+    def test_star_color_changes_with_temperature(self):
+        cool = Body(0, 0, 0, 0, 100, 5, kind="star", temperature_k=3000)
+        hot = Body(0, 0, 0, 0, 100, 5, kind="star", temperature_k=12000)
+        self.assertNotEqual(cool.color, hot.color)
+        self.assertGreater(hot.color[2], cool.color[2])
+
     def test_body_limit(self):
         system = NBodySystem([Body(i * 20, 0, 0, 0, 1) for i in range(MAX_BODIES)])
         with self.assertRaises(ValueError):
