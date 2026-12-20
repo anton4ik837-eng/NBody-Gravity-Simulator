@@ -1,4 +1,3 @@
-import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +30,47 @@ class PhysicsTests(unittest.TestCase):
         self.assertAlmostEqual(p0[0], p1[0], places=8)
         self.assertAlmostEqual(p0[1], p1[1], places=8)
 
+    def test_head_on_collision_rebounds_without_merging(self):
+        a = Body(-4, 0, 2, 0, 2, 5)
+        b = Body(4, 0, -1, 0, 1, 5)
+        system = NBodySystem([a, b])
+        p0 = system.total_momentum()
+        system.resolve_collisions()
+        self.assertEqual(len(system.bodies), 2)
+        self.assertLess(a.vx, 2)
+        self.assertGreater(b.vx, -1)
+        p1 = system.total_momentum()
+        self.assertAlmostEqual(p0[0], p1[0], places=10)
+        self.assertAlmostEqual(p0[1], p1[1], places=10)
+
+    def test_glancing_collision_generates_spin(self):
+        a = Body(-4, -2, 2, 0, 1, 5)
+        b = Body(4, 2, -2, 0, 1, 5)
+        system = NBodySystem([a, b])
+        system.resolve_collisions()
+        self.assertNotEqual(a.omega, 0)
+        self.assertNotEqual(b.omega, 0)
+
+    def test_separating_bodies_do_not_receive_impulse(self):
+        a = Body(-4, 0, -1, 0, 1, 5)
+        b = Body(4, 0, 1, 0, 1, 5)
+        system = NBodySystem([a, b])
+        before = (a.vx, b.vx)
+        system.resolve_collisions()
+        self.assertEqual(before, (a.vx, b.vx))
+
+    def test_collision_settings_and_spin_round_trip(self):
+        system = NBodySystem([Body(0, 0, 1, 2, 3, 4, omega=0.75)])
+        system.restitution = 0.6
+        system.friction = 0.3
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scene.json"
+            system.save_json(path)
+            loaded = NBodySystem.load_json(path)
+        self.assertAlmostEqual(loaded.bodies[0].omega, 0.75)
+        self.assertAlmostEqual(loaded.restitution, 0.6)
+        self.assertAlmostEqual(loaded.friction, 0.3)
+
     def test_invalid_inputs(self):
         with self.assertRaises(ValueError):
             Body(0, 0, 0, 0, 0)
@@ -39,46 +79,14 @@ class PhysicsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             demo_system().step(0)
 
-    def test_collision_merges_and_conserves_momentum(self):
-        system = NBodySystem([
-            Body(-4, 0, 1, 0, 2, 5, (255, 0, 0), "A"),
-            Body(4, 0, -1, 0, 1, 5, (0, 0, 255), "B"),
-        ])
-        self.assertTrue(system.collisions)
-        p0 = system.total_momentum()
-        system.resolve_collisions()
-        self.assertEqual(len(system.bodies), 1)
-        merged = system.bodies[0]
-        self.assertAlmostEqual(merged.mass, 3)
-        p1 = system.total_momentum()
-        self.assertAlmostEqual(p0[0], p1[0])
-        self.assertAlmostEqual(p0[1], p1[1])
-        self.assertAlmostEqual(merged.vx, 1 / 3)
-
-    def test_star_type_survives_merge_and_json(self):
-        system = NBodySystem([
-            Body(0, 0, 0, 0, 100, 10, (255, 200, 80), "STAR", kind="star"),
-            Body(5, 0, 0, 0, 2, 5, (80, 150, 255), "P1"),
-        ])
-        system.resolve_collisions()
-        self.assertEqual(len(system.bodies), 1)
-        self.assertEqual(system.bodies[0].kind, "star")
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "scene.json"
-            system.save_json(path)
-            loaded = NBodySystem.load_json(path)
-        self.assertEqual(loaded.bodies[0].kind, "star")
-
     def test_json_round_trip(self):
         system = demo_system()
-        system.collisions = True
         system.boundary = "wrap"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "scene.json"
             system.save_json(path)
             loaded = NBodySystem.load_json(path)
         self.assertEqual(len(loaded.bodies), 4)
-        self.assertTrue(loaded.collisions)
         self.assertEqual(loaded.boundary, "wrap")
         self.assertEqual(loaded.bodies[0].kind, "star")
 
