@@ -15,6 +15,7 @@ MAX_SUBSTEP = 0.01
 MAX_ADAPTIVE_SUBSTEPS = 512
 DEFAULT_RESTITUTION = 0.35
 DEFAULT_FRICTION = 0.18
+FRAGMENTATION_FACTOR = 0.12
 CONTACT_SLOP = 0.01
 POSITION_CORRECTION = 0.8
 
@@ -32,18 +33,27 @@ class Body:
     trail: list[tuple[float, float]] = field(default_factory=list)
     kind: str = "planet"
     omega: float = 0.0
+    temperature_k: float = 5778.0
+    material_strength: float = 0.0
+    density: float | None = None
 
     def __post_init__(self):
-        values = (self.x, self.y, self.vx, self.vy, self.mass, self.radius, self.omega)
+        values = (self.x, self.y, self.vx, self.vy, self.mass, self.radius, self.omega, self.temperature_k, self.material_strength)
         if not all(math.isfinite(float(v)) for v in values):
             raise ValueError("Параметры тела должны быть конечными числами")
         if self.mass <= 0:
             raise ValueError("Масса тела должна быть положительной")
         if self.radius < 1:
             raise ValueError("Радиус должен быть не меньше 1")
-        if self.kind not in ("planet", "star"):
-            raise ValueError("Тип тела должен быть planet или star")
-        self.color = tuple(max(0, min(255, int(c))) for c in self.color)
+        if self.kind not in ("planet", "star", "fragment"):
+            raise ValueError("Тип тела должен быть planet, star или fragment")
+        if self.temperature_k <= 0 or self.material_strength < 0:
+            raise ValueError("Некорректная температура или прочность материала")
+        if self.density is None:
+            self.density = self.mass / (math.pi * self.radius * self.radius)
+        if not math.isfinite(float(self.density)) or self.density <= 0:
+            raise ValueError("Плотность должна быть положительной")
+        self.color = blackbody_color(self.temperature_k) if self.kind == "star" else tuple(max(0, min(255, int(c))) for c in self.color)
         if not self.trail:
             self.trail = [(float(self.x), float(self.y))]
 
@@ -51,6 +61,21 @@ class Body:
     def moment_of_inertia(self):
         # Uniform solid disc: I = 1/2 m r^2.
         return 0.5 * self.mass * self.radius * self.radius
+
+
+
+def blackbody_color(temperature_k: float) -> tuple[int, int, int]:
+    """Approximate sRGB blackbody color; display-only approximation."""
+    t = max(1000.0, min(40000.0, float(temperature_k))) / 100.0
+    if t <= 66:
+        red = 255.0
+        green = 99.4708025861 * math.log(t) - 161.1195681661
+        blue = 0.0 if t <= 19 else 138.5177312231 * math.log(t - 10) - 305.0447927307
+    else:
+        red = 329.698727446 * ((t - 60) ** -0.1332047592)
+        green = 288.1221695283 * ((t - 60) ** -0.0755148492)
+        blue = 255.0
+    return tuple(max(0, min(255, round(v))) for v in (red, green, blue))
 
 
 class NBodySystem:
@@ -68,6 +93,7 @@ class NBodySystem:
         self.friction = DEFAULT_FRICTION
         self.boundary = "none"
         self.last_collision = None
+        self.fragment_events = []
 
     def accelerations(self):
         n = len(self.bodies)
@@ -157,19 +183,72 @@ class NBodySystem:
             }
         return True
 
+
+    def _try_fragment_pair(self, a: Body, b: Body) -> bool:
+        """Educational 2D disruption approximation; not a 3D SPH impact solver."""
+        dx, dy = b.x - a.x, b.y - a.y
+        distance = math.hypot(dx, dy)
+        nx, ny = (1.0, 0.0) if distance == 0 else (dx / distance, dy / distance)
+        rvx, rvy = b.vx - a.vx, b.vy - a.vy
+        if rvx * nx + rvy * ny >= 0:
+            return False
+        total_mass = a.mass + b.mass
+        reduced_mass = a.mass * b.mass / total_mass
+        impact_speed = math.hypot(rvx, rvy)
+        q_r = 0.5 * reduced_mass * impact_speed**2 / total_mass
+        combined_radius = a.radius + b.radius
+        mean_density = total_mass / (math.pi * (a.radius**2 + b.radius**2))
+        q_star = max(a.material_strength, b.material_strength) + FRAGMENTATION_FACTOR * self.g * mean_density * combined_radius**2
+        if q_r <= q_star or len(self.bodies) + 2 > MAX_BODIES:
+            return False
+
+        cx = (a.mass*a.x + b.mass*b.x) / total_mass
+        cy = (a.mass*a.y + b.mass*b.y) / total_mass
+        cvx = (a.mass*a.vx + b.mass*b.vx) / total_mass
+        cvy = (a.mass*a.vy + b.mass*b.vy) / total_mass
+        fractions = (0.55, 0.20, 0.15, 0.10)
+        directions = ((-1.0, 0.0), (0.55, 0.84), (0.55, -0.84), (0.0, 0.0))
+        mean_x = sum(m*d[0] for m,d in zip(fractions,directions))
+        mean_y = sum(m*d[1] for m,d in zip(fractions,directions))
+        ejecta_speed = math.sqrt(2.0 * (q_r - q_star))
+        avg_density = (a.density*a.mass + b.density*b.mass) / total_mass
+        new_bodies = []
+        event_id = len(self.fragment_events) + 1
+        for index, (fraction, direction) in enumerate(zip(fractions, directions)):
+            mass = total_mass * fraction
+            ux = (direction[0] - mean_x) * ejecta_speed
+            uy = (direction[1] - mean_y) * ejecta_speed
+            radius = math.sqrt(mass / (math.pi * avg_density))
+            new_bodies.append(Body(cx, cy, cvx+ux, cvy+uy, mass,
+                max(1.0, radius), color=(150,165,185),
+                name=f"Fragment-{event_id}-{index+1}", kind="fragment",
+                density=avg_density,
+                material_strength=max(a.material_strength,b.material_strength)))
+        self.bodies.remove(a)
+        self.bodies.remove(b)
+        self.bodies.extend(new_bodies)
+        self.fragment_events.append({"q_r":q_r,"q_star":q_star,
+            "impact_speed":impact_speed,"fragments":len(new_bodies),
+            "mass":sum(x.mass for x in new_bodies)})
+        return True
+
     def resolve_collisions(self):
-        """Resolve overlaps with restitution/friction impulses; no automatic merging."""
+        """Resolve contact impulses or create fragments after energetic impacts."""
         if not self.collisions:
             return
-        # A few passes handle a body touching more than one neighbour.
-        for _ in range(4):
-            found = False
-            for i, a in enumerate(self.bodies):
-                for b in self.bodies[i + 1:]:
-                    if self._resolve_pair(a, b):
-                        found = True
-            if not found:
-                break
+        i = 0
+        while i < len(self.bodies):
+            a = self.bodies[i]
+            j = i + 1
+            while j < len(self.bodies):
+                b = self.bodies[j]
+                if math.hypot(b.x-a.x,b.y-a.y) < a.radius+b.radius:
+                    if self._try_fragment_pair(a,b):
+                        # Newly created fragments are checked on later substeps.
+                        break
+                    self._resolve_pair(a,b)
+                j += 1
+            i += 1
 
     def _step_once(self, dt: float, width: float, height: float):
         if not self.bodies:
@@ -267,7 +346,9 @@ class NBodySystem:
             "bodies": [{
                 "x": b.x, "y": b.y, "vx": b.vx, "vy": b.vy,
                 "mass": b.mass, "radius": b.radius, "color": list(b.color),
-                "name": b.name, "kind": b.kind, "omega": b.omega
+                "name": b.name, "kind": b.kind, "omega": b.omega,
+                "temperature_k": b.temperature_k, "material_strength": b.material_strength,
+                "density": b.density
             } for b in self.bodies]
         }
 
