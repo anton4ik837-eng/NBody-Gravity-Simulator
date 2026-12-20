@@ -36,9 +36,6 @@ jobs:
           ln -sfn "$(command -v sdkmanager)" "$ANDROID_HOME/tools/bin/sdkmanager"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
           test -d "$ANDROID_HOME/platforms/android-35"
-      - name: Clean previous Android build
-        working-directory: android
-        run: buildozer android clean
       - name: Build APK
         working-directory: android
         run: buildozer android debug
