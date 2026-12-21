@@ -140,6 +140,9 @@ class SpaceView(Widget):
         panel.add_widget(actions)
         popup = Popup(title=f"Параметры: {body.name}", content=panel,
                       size_hint=(0.92, 0.88), auto_dismiss=False)
+        was_paused = self.paused
+        self.paused = True
+        popup.bind(on_dismiss=lambda *_: setattr(self, "paused", was_paused))
         def apply_changes(_button):
             try:
                 new_values = {key: float(field.text) for key, field in fields.items()}
@@ -231,6 +234,9 @@ class SpaceView(Widget):
                 body = Body(wx, wy, vx, vy, 15, 7,
                             (105, 190, 255), f"P{number}", kind="planet")
             self.system.add_body(body)
+            # Open the editor immediately after placement so initial physical
+            # parameters can be configured before the simulation resumes.
+            self.open_body_editor(body)
         self.redraw()
         return True
 
@@ -288,7 +294,8 @@ class GravityApp(App):
 
     def refresh_status(self, dt):
         state = "пауза" if self.view.paused else "работает"
-        mode = {"planet": "планета", "star": "звезда", "camera": "камера"}[self.view.mode]
+        mode = {"planet": "планета", "star": "звезда", "camera": "камера",
+                "edit": "параметры"}[self.view.mode]
         collisions = "столкновения ВКЛ" if self.view.system.collisions else "столкновения ВЫКЛ"
         self.status.text = (
             f"{len(self.view.system.bodies)} тел | {mode} | {collisions} | "
